@@ -1,5 +1,6 @@
 #include "string.h"
 #include "common.h" // IWYU pragma: keep
+#include "stddef.h"
 #include "stdint.h"
 
 uint32_t k_strlen(const char *str) {
@@ -34,4 +35,11 @@ char *k_strcpy(char *dest, const char *src) {
 
   *dest = '\0';
   return start;
+}
+
+// Null out a fixed-size char buffer.
+void clear_string(char str[], size_t size) {
+  for (size_t i = 0; i < size; ++i) {
+    str[i] = '\0';
+  }
 }

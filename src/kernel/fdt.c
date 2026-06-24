@@ -4,30 +4,13 @@
 #include "stdint.h"
 #include "string.h"
 
+// Byte-swap a 32-bit value (FDT is big-endian, we run little-endian).
 uint32_t swap_endian(uint32_t value) {
   return ((value & 0xFF000000) >> 24) | ((value & 0x00FF0000) >> 8) |
          ((value & 0x0000FF00) << 8) | ((value & 0x000000FF) << 24);
 }
 
-void dt_init(struct dt_state *state) {
-  state->num_nodes = 0;
-  state->current_node_idx = 0;
-}
-
-uint32_t alloc_node(struct dt_state *state) {
-  if (state->num_nodes >= FDT_MAX_NODES) {
-    return UINT32_MAX;
-  }
-
-  uint32_t idx = state->num_nodes++;
-  state->nodes[idx].parent_idx = UINT32_MAX;
-  state->nodes[idx].first_child_idx = UINT32_MAX;
-  state->nodes[idx].next_sibling_idx = UINT32_MAX;
-  state->nodes[idx].num_properties = 0;
-
-  return idx;
-}
-
+// Validate the FDT magic/version and fill out the parsed header struct.
 int parse_fdt_header(uint32_t *fdt_start, struct fdt_header *header) {
   uint32_t magic = swap_endian(fdt_start[FDT_HEADER_MAGIC_OFFSET]);
   if (magic != FDT_MAGIC)
@@ -58,12 +41,7 @@ int parse_fdt_header(uint32_t *fdt_start, struct fdt_header *header) {
   return FDT_SUCCESS;
 }
 
-void clear_string(char str[], size_t size) {
-  for (size_t i = 0; i < size; ++i) {
-    str[i] = '\0';
-  }
-}
-
+// Look up a property in the `aliases` node by key, copying its value into val.
 int fdt_get_alias(struct fdt_header *header, char *key, char *val) {
   uint32_t token;
 
@@ -97,7 +75,6 @@ int fdt_get_alias(struct fdt_header *header, char *key, char *val) {
         }
       }
 
-      // const void *value = (const void *)(p + 2);
       size_t val_aligned = (len + 3) & ~3;
       p += 2 + (val_aligned / 4);
       break;
@@ -120,24 +97,36 @@ int fdt_get_alias(struct fdt_header *header, char *key, char *val) {
   return -1;
 }
 
+// Flat-walk the struct block to find a property by node name + prop name,
+// returning a pointer to the raw (big-endian) value via val.
 int fdt_get_node_prop(struct fdt_header *header, char *path, char *prop,
                       const void **val) {
   uint32_t token;
 
+  // start address of struct block
   uint32_t *p = header->struct_block;
-  char current_node[21] = {0};
+  uint8_t depth = 0;
+  uint8_t desiredDepth = 0;
 
   while (1) {
+    // token id
     token = swap_endian(*p);
+    // next 4 byte segment
     p++;
 
     switch (token) {
     case FDT_BEGIN_NODE: {
+      depth += 1;
       const char *name = (const char *)p;
+
+      if (k_strcmp(name, path) == 0) {
+        desiredDepth = depth;
+      }
+
       uint32_t len = k_strlen(name) + 1;
-      clear_string(current_node, sizeof(current_node));
-      k_strcpy(current_node, name);
       uint32_t len_aligned = (len + 3) & ~3;
+
+      // jump to next token after name
       p += len_aligned / 4;
       break;
     }
@@ -146,11 +135,9 @@ int fdt_get_node_prop(struct fdt_header *header, char *path, char *prop,
       uint32_t nameoff = swap_endian(p[1]);
       const char *prop_name =
           (char *)(((uint8_t *)header->string_block) + nameoff);
-      if (k_strcmp(current_node, path) == 0) {
-        if (k_strcmp(prop_name, prop) == 0) {
-          *val = (const void *)(p + 2);
-          return 0;
-        }
+      if ((k_strcmp(prop_name, prop) == 0) && (depth == desiredDepth)) {
+        *val = (const void *)(p + 2);
+        return 0;
       }
 
       size_t val_aligned = (len + 3) & ~3;
@@ -158,6 +145,9 @@ int fdt_get_node_prop(struct fdt_header *header, char *path, char *prop,
       break;
     }
     case FDT_END_NODE: {
+      if (depth == desiredDepth)
+        desiredDepth = 0;
+      depth -= 1;
       break;
     }
     case FDT_NOP: {
@@ -173,106 +163,4 @@ int fdt_get_node_prop(struct fdt_header *header, char *path, char *prop,
   }
 
   return -1;
-}
-
-void walk_dtb(struct fdt_header *header) {
-  uint32_t token;
-
-  uint32_t *p = header->struct_block;
-
-  uint32_t node_count = 0;
-  uint32_t prop_count = 0;
-
-  char current_node[20] = {0};
-
-  while (1) {
-    token = swap_endian(*p);
-    p++;
-
-    switch (token) {
-    case FDT_BEGIN_NODE: {
-      const char *name = (const char *)p;
-      uint32_t len = k_strlen(name) + 1;
-      clear_string(current_node, sizeof(current_node));
-      k_strcpy(current_node, name);
-      uint32_t len_aligned = (len + 3) & ~3;
-      p += len_aligned / 4;
-      node_count++;
-      break;
-    }
-    case FDT_PROP: {
-      uint32_t len = swap_endian(p[0]);
-      uint32_t nameoff = swap_endian(p[1]);
-      const char *prop_name =
-          (char *)(((uint8_t *)header->string_block) + nameoff);
-      if (k_strcmp(current_node, "aliases") == 0) {
-        if (k_strcmp(prop_name, "serial0") == 0) {
-          continue;
-        }
-      }
-
-      const void *value = (const void *)(p + 2);
-      size_t val_aligned = (len + 3) & ~3;
-      p += 2 + (val_aligned / 4);
-      prop_count++;
-      break;
-    }
-    case FDT_END_NODE: {
-      break;
-    }
-    case FDT_NOP: {
-      break;
-    }
-    case FDT_END: {
-      return;
-    }
-    default: {
-      return;
-    }
-    }
-  }
-
-  return;
-}
-
-struct dt_state *parse_device_tree(struct fdt_header *header,
-                                   struct dt_state *state) {
-
-  uint32_t *dt_struct = header->struct_block;
-
-  struct dt_node *root = NULL;
-  struct dt_node *current = NULL;
-
-  uint32_t token;
-  uint32_t offset = 0;
-
-  while (offset < header->size_dt_struct) {
-    token = swap_endian(dt_struct[offset]);
-    offset += 1;
-
-    switch (token) {
-    case FDT_BEGIN_NODE: {
-      const char *name = (const char *)(dt_struct + offset);
-      uint32_t namelen = k_strlen(name) + 1;
-      offset += (namelen + 3) >> 2;
-
-      uint32_t new_idx = alloc_node(state);
-      if (new_idx == UINT32_MAX) {
-        return NULL;
-      }
-
-      // check if name is empty
-      if (name[0] == '\0') {
-        k_strcpy(state->nodes[new_idx].name, "/");
-      }
-      // set name
-
-      break;
-    }
-
-    default:
-      return NULL;
-    }
-  }
-  return NULL;
 }
