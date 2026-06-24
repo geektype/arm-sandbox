@@ -7,7 +7,8 @@ ASFLAGS = -g
 CFLAGS = -g -c -ffreestanding -std=c11 -O0
 LDFLAGS = -T $(SOURCE_DIR)/link.ld
 
-QEMU_FLAGS = -M virt -m 128M -kernel $(TARGET) -nographic -S -s
+QEMU_FLAGS = -M virt -m 128M -kernel $(TARGET) -nographic
+QEMU_DEBUG_FLAGS = $(QEMU_FLAGS) -S -s
 
 SOURCE_DIR = src
 BUILD_DIR=build
@@ -41,12 +42,14 @@ $(OBJ_DIR)/%.o: $(SOURCE_DIR)/%.s | $(OBJ_DIR)
 $(OBJ_DIR):
 	mkdir -p $@
 
-.PHONY: build run debug gen-commands clean
+.PHONY: build run run-debug debug gen-commands clean
 
 build: $(TARGET)
 
 run: $(TARGET)
 	qemu-system-arm $(QEMU_FLAGS)
+run-debug: $(TARGET)
+	qemu-system-arm $(QEMU_DEBUG_FLAGS)
 debug: $(TARGET)
 	$(GDB) $(TARGET) -ex "a"
 gen-commands:
