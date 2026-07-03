@@ -99,6 +99,7 @@ int fdt_get_alias(struct fdt_header *header, char *key, char *val) {
 
 // Flat-walk the struct block to find a property by node name + prop name,
 // returning a pointer to the raw (big-endian) value via val.
+// TODO: Hanlde paths propperly
 int fdt_get_node_prop(struct fdt_header *header, char *path, char *prop,
                       const void **val) {
   uint32_t token;
